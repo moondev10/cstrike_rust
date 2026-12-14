@@ -1,0 +1,30 @@
+[package]
+name = "cs-plugin"
+description = "The game's plugin interface: what an extension built into the game hooks (video setup, game files, fonts, a game UI skin, console, level, HUD, net graph, rendering stages, input, sound, frame overlay), with the engine as one host context"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cs-client.workspace = true
+gs-client.workspace = true
+gs-protocol.workspace = true
+gs-assets.workspace = true
+gs-console.workspace = true
+gs-draw.workspace = true
+gs-fs.workspace = true
+gs-gameui.workspace = true
+gs-render.workspace = true
+gs-sound.workspace = true
+gs-studio.workspace = true
+gs-vgui.workspace = true
+wgpu.workspace = true
+log.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true
