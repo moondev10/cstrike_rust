@@ -202,8 +202,10 @@ impl Messages {
         true
     }
 
-    /// The shared tail of `MessageAdd`: one message per text and screen position, into the
-    /// first free slot.
+    /// The shared tail of `MessageAdd`: the first free slot, whatever the other slots show.
+    /// The original keeps no one-per-text or one-per-position rule (the HLSDK's): a plugin that
+    /// resends a message many times a second piles up slots of it, which overlap, each timed
+    /// from its own start, so it shows steadily however often another message comes between.
     fn insert(&mut self, source: Source, font: Font, args: &[String], hint: bool, now: f32, eng: &mut dyn HudEngine) {
         let Some(free) = self.slots.iter().position(Option::is_none) else { return };
         let mut slot = Slot { source, args: args.to_vec(), start: now, font, hint, msg: TextMessage::default(), text: None };
@@ -214,20 +216,6 @@ impl Messages {
         if slot.text.is_none() {
             let token = slot.msg.message.trim_end_matches(['\r', '\n']);
             eng.console_print(&format!("ERROR: Missing {token} from the czero_english.txt file!\n"));
-        }
-        for k in 0..SLOTS {
-            let Some(mut other) = self.slots[k].take() else { continue };
-            if !self.refresh(&mut other, eng) {
-                continue;
-            }
-            if other.msg.message == slot.msg.message {
-                self.slots[k] = Some(other);
-                return;
-            }
-            // One message per screen position.
-            if (other.msg.y - slot.msg.y).abs() >= 0.0001 || (other.msg.x - slot.msg.x).abs() >= 0.0001 {
-                self.slots[k] = Some(other);
-            }
         }
         self.slots[free] = Some(slot);
     }
@@ -395,25 +383,25 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_s_newer_message_shows_in_its_older_one_s_place_and_another_channel_s_beside_it() {
+    fn every_message_takes_a_slot_of_its_own_and_a_channel_s_slots_show_its_newest_text() {
         let mut eng = super::super::tests::Engine::new();
-        let set = |eng: &mut super::super::tests::Engine, name: &str, text: &str, y: f32| {
-            eng.titles.insert(name.to_owned(), TextMessage { message: text.to_owned(), x: -1.0, y, holdtime: 5.0, ..TextMessage::default() });
+        let set = |eng: &mut super::super::tests::Engine, name: &str, text: &str| {
+            eng.titles.insert(name.to_owned(), TextMessage { message: text.to_owned(), x: 0.75, y: 0.15, holdtime: 1.0, ..TextMessage::default() });
         };
         let mut m = Messages::default();
-        set(&mut eng, "__NETMESSAGE__1", "Pre: 250", 0.6);
+        set(&mut eng, "__NETMESSAGE__1", "Spectators: 1");
         m.add("__NETMESSAGE__1", false, Font::Legacy, &[], 1.0, &mut eng);
-        set(&mut eng, "__NETMESSAGE__2", "Distance: 240", 0.4);
-        m.add("__NETMESSAGE__2", false, Font::Legacy, &[], 1.5, &mut eng);
-        // TE_TEXTMESSAGE on channel 1 again, elsewhere: the engine slot is rewritten.
-        set(&mut eng, "__NETMESSAGE__1", "Pre: 270", 0.5);
-        m.add("__NETMESSAGE__1", false, Font::Legacy, &[], 2.0, &mut eng);
+        // Another channel's message in the same place, then the first channel's again, changed.
+        set(&mut eng, "__NETMESSAGE__2", "\t\n\n");
+        m.add("__NETMESSAGE__2", false, Font::Legacy, &[], 1.1, &mut eng);
+        set(&mut eng, "__NETMESSAGE__1", "Spectators: 2");
+        m.add("__NETMESSAGE__1", false, Font::Legacy, &[], 1.2, &mut eng);
         let mut slots = m.slots.clone();
-        let shown: Vec<(String, f32, f32)> = slots
-            .iter_mut()
-            .flatten()
-            .filter_map(|s| m.refresh(s, &mut eng).then(|| (s.text.clone().unwrap_or_default(), s.msg.y, s.start)))
-            .collect();
-        assert_eq!(shown, [("Pre: 270".to_owned(), 0.5, 1.0), ("Distance: 240".to_owned(), 0.4, 1.5)], "the older channel-1 slot shows the newer message, timed from its own start");
+        let shown: Vec<(String, f32)> = slots.iter_mut().flatten().filter_map(|s| m.refresh(s, &mut eng).then(|| (s.text.clone().unwrap_or_default(), s.start))).collect();
+        assert_eq!(
+            shown,
+            [("Spectators: 2".to_owned(), 1.0), ("\t\n\n".to_owned(), 1.1), ("Spectators: 2".to_owned(), 1.2)],
+            "the first slot stays, timed from its own start, showing the channel's newest text"
+        );
     }
 }

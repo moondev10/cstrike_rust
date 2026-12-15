@@ -370,8 +370,16 @@ impl Font {
     }
 
     /// The character cell (`GetCharRGBA` + `ApplyDropShadowToTexture`), `None` for blank
-    /// characters. A linked glyph sits on the cell face's baseline.
+    /// characters. A linked glyph sits on the cell face's baseline. A tab is the face's
+    /// missing-glyph box in black (`GetCharRGBA`'s `ch == 9`): drawn additively, as HUD text
+    /// is, nothing shows, though it takes the box's width; through GDI (no antialiasing) it is
+    /// no ink at all.
     pub fn rasterize(&self, ch: char) -> Option<GlyphCell> {
+        let tab = ch == '\t';
+        if tab && !self.antialias {
+            return None;
+        }
+        let ink = if tab { 0 } else { 255 };
         let (cell, face, g) = self.source(shown(ch));
         let (m, coverage) = face.outlines.rasterize_indexed(g, face.size(self.tall).0);
         if m.width == 0 || m.height == 0 {
@@ -399,7 +407,7 @@ impl Font {
             for x in 0..w {
                 let a = alpha[y * w + x];
                 if a > 0 {
-                    rgba.extend_from_slice(&[255, 255, 255, a]);
+                    rgba.extend_from_slice(&[ink, ink, ink, a]);
                 } else if shadow > 0 && x >= shadow && y >= shadow && alpha[(y - shadow) * w + x - shadow] > 0 {
                     rgba.extend_from_slice(&[0, 0, 0, alpha[(y - shadow) * w + x - shadow]]);
                 } else {
