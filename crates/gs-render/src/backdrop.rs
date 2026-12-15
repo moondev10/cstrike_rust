@@ -141,10 +141,23 @@ impl Backdrop {
         scene
     }
 
-    /// Blurs the scene drawn this frame into the half-size textures.
-    pub(crate) fn blur(&self, encoder: &mut wgpu::CommandEncoder) {
+    /// Blurs the scene drawn this frame into the half-size textures: only about `area` (the
+    /// panels' box, frame pixels `x y w h`), which is all the 2D pass reads of the blur.
+    pub(crate) fn blur(&self, encoder: &mut wgpu::CommandEncoder, area: [u32; 4]) {
         let Some(t) = &self.textures else { return };
-        for (target, group) in t.half.iter().zip(&t.blur_groups) {
+        let [x, y, w, h] = area;
+        let half = (t.size.0.div_ceil(2), t.size.1.div_ceil(2));
+        // The box at half size, a texel wider each side for the 2D pass's filtering; the first
+        // pass's also holds the rows the second's taps read (8 above and below).
+        let boxed = |rows: u32| {
+            let (x0, y0) = ((x / 2).saturating_sub(1).min(half.0), (y / 2).saturating_sub(1 + rows).min(half.1));
+            let (x1, y1) = (((x + w).div_ceil(2) + 1).min(half.0), ((y + h).div_ceil(2) + 1 + rows).min(half.1));
+            [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
+        };
+        for ((target, group), [sx, sy, sw, sh]) in t.half.iter().zip(&t.blur_groups).zip([boxed(8), boxed(0)]) {
+            if sw == 0 || sh == 0 {
+                return;
+            }
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("backdrop blur"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -160,6 +173,7 @@ impl Backdrop {
             });
             pass.set_pipeline(&self.blur);
             pass.set_bind_group(0, group, &[]);
+            pass.set_scissor_rect(sx, sy, sw, sh);
             pass.draw(0..3, 0..1);
         }
     }

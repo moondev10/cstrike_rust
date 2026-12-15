@@ -125,6 +125,11 @@ pub trait HdrResolve: std::fmt::Debug + Send + Sync {
     fn format(&self) -> wgpu::TextureFormat;
     /// The high-range target's samples.
     fn samples(&self) -> u32;
+    /// The share of the frame's width and height its target is drawn at (the resolve brings
+    /// it to the frame's): all of it by default.
+    fn scale(&self) -> f32 {
+        1.0
+    }
     /// Work of its own recorded after the layers' [`LayerDraw::prepare`], every frame they are
     /// uploaded for (seen from `view` at `size`), before their pass. None by default.
     fn prepare(&self, _encoder: &mut wgpu::CommandEncoder, _view: &View, _size: (u32, u32)) {}
@@ -1729,26 +1734,29 @@ impl Renderer {
         for (_, layer) in &scene.layers {
             layer.prepare(&mut encoder);
         }
+        // The high-range view's size: the frame's, or the share of it the resolve asks for.
+        let light_size = scene.hdr.as_ref().map_or(size, |r| scaled(size, r.scale()));
         if let Some(resolve) = scene.hdr.as_ref().filter(|_| !scene.layers.is_empty()) {
-            resolve.prepare(&mut encoder, view, size);
+            resolve.prepare(&mut encoder, view, light_size);
         }
         // The runs before the first that blends in linear light go into the frame's pass.
         let first_linear = overlay_runs.as_ref().map_or(0, |runs| runs.iter().position(crate::overlay::is_linear).unwrap_or(runs.len()));
         // Panels over the blurred world: the world goes into a texture of its own to blur, and
         // the 2D pass follows the blur (not under an inset view, which loads the frame).
-        let backdrop = rect.is_none() && overlay.is_some_and(|cmds| cmds.iter().any(|c| matches!(c.texture, gs_draw::Texture::Backdrop { .. })));
+        let backdrop_area = overlay.filter(|_| rect.is_none()).and_then(|cmds| backdrop_box(cmds, size));
+        let backdrop = backdrop_area.is_some();
         let scene_view = backdrop.then(|| self.backdrop.scene(&self.device, size));
         let world_target = scene_view.as_ref().unwrap_or(target);
         // With a resolve the view goes into the plugins' high-range target (its format, samples
         // and depth the resolve's own): the engine's draws as that target's light, the plugins'
         // layers at their stages among them; then it is resolved into the frame.
-        let vp = viewport.unwrap_or([0.0, 0.0, size.0 as f32, size.1 as f32]);
         let hdr = scene.hdr.clone().filter(|_| !scene.only_client_draw && !scene.layers.is_empty() && rect.is_none());
         let layered = hdr.is_some();
+        let vp = if layered { [0.0, 0.0, light_size.0 as f32, light_size.1 as f32] } else { viewport.unwrap_or([0.0, 0.0, size.0 as f32, size.1 as f32]) };
         if let Some(resolve) = &hdr {
             let (format, samples) = (resolve.format(), resolve.samples());
-            if self.hdr.as_ref().is_none_or(|t| t.size != size || t.format != format || t.samples != samples) {
-                self.hdr = Some(HdrTarget::new(&self.device, size, format, DEPTH_FORMAT, samples));
+            if self.hdr.as_ref().is_none_or(|t| t.size != light_size || t.format != format || t.samples != samples) {
+                self.hdr = Some(HdrTarget::new(&self.device, light_size, format, DEPTH_FORMAT, samples));
             }
             self.light_pipelines(format, samples);
             let mut upload = Upload { belt: &mut self.belt, encoder: &mut encoder };
@@ -1770,18 +1778,18 @@ impl Renderer {
             effects: &effect_ranges,
         };
         if let (Some(resolve), Some(target), Some(light)) = (&hdr, &self.hdr, &self.light) {
-            // The depth the resolve drew before the pass (over the whole frame), where it fits
-            // the target and the pass covers the frame.
-            let whole = vp == [0.0, 0.0, size.0 as f32, size.1 as f32];
+            // The depth the resolve drew before the pass (over the whole view), where it fits
+            // the target and the pass covers the view.
+            let whole = vp == [0.0, 0.0, light_size.0 as f32, light_size.1 as f32];
             let prepass = resolve.prepass().filter(|d| {
                 let t = d.texture();
-                whole && (t.width(), t.height()) == size && t.sample_count() == target.samples && t.format() == DEPTH_FORMAT
+                whole && (t.width(), t.height()) == light_size && t.sample_count() == target.samples && t.format() == DEPTH_FORMAT
             });
             let into = LightPass { target, resolve: resolve.as_ref(), prepass: prepass.as_ref() };
             let mut pass = Some(target.pass(&mut encoder, false, prepass.as_ref()).forget_lifetime());
             self.draw_view(&mut encoder, &mut pass, &cx, Pipes { world: &light.world, studio: &light.studio }, Some(&into));
             drop(pass);
-            resolve.resolve(&mut encoder, &target.color, msaa.as_ref().unwrap_or(world_target), size, self.samples);
+            resolve.resolve(&mut encoder, &target.color, msaa.as_ref().unwrap_or(world_target), light_size, self.samples);
         }
         {
             let mut pass = Some(
@@ -1816,8 +1824,8 @@ impl Renderer {
                 self.overlay.draw(pass, size, &runs[..first_linear], |texture, frame| self.overlay_frame(texture, frame), None);
             }
         }
-        if let Some(runs) = overlay_runs.as_ref().filter(|_| backdrop) {
-            self.backdrop.blur(&mut encoder);
+        if let (Some(runs), Some(area)) = (overlay_runs.as_ref().filter(|_| backdrop), backdrop_area) {
+            self.backdrop.blur(&mut encoder, area);
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("2d over the blurred world"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2205,6 +2213,34 @@ struct Draw<'a> {
     sprites: &'a [SpriteDraw],
 }
 
+/// `size` times `scale` (held to a quarter to all of it), each side a pixel at least.
+fn scaled(size: (u32, u32), scale: f32) -> (u32, u32) {
+    let s = if scale.is_finite() { scale.clamp(0.25, 1.0) } else { 1.0 };
+    (((size.0 as f32 * s).round() as u32).max(1), ((size.1 as f32 * s).round() as u32).max(1))
+}
+
+/// The box (`x y w h`, frame pixels) the panels over the blurred world cover, each within its
+/// scissor; `None` without one showing.
+fn backdrop_box(cmds: &[gs_draw::DrawCmd], size: (u32, u32)) -> Option<[u32; 4]> {
+    let mut out: Option<[f32; 4]> = None;
+    for c in cmds.iter().filter(|c| matches!(c.texture, gs_draw::Texture::Backdrop { .. })) {
+        let [mut x0, mut y0, mut x1, mut y1] = c.rect;
+        if let Some([x, y, w, h]) = c.scissor {
+            (x0, y0, x1, y1) = (x0.max(x as f32), y0.max(y as f32), x1.min((x + w) as f32), y1.min((y + h) as f32));
+        }
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        out = Some(out.map_or([x0, y0, x1, y1], |o| [o[0].min(x0), o[1].min(y0), o[2].max(x1), o[3].max(y1)]));
+    }
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    out.map(|[x0, y0, x1, y1]| {
+        let (x0, y0) = (x0.clamp(0.0, w) as u32, y0.clamp(0.0, h) as u32);
+        let (x1, y1) = (x1.clamp(0.0, w).ceil() as u32, y1.clamp(0.0, h).ceil() as u32);
+        [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
+    })
+}
+
 /// One `MODEL_SLOT`-aligned uniform slot.
 fn slot_bytes<T: Pod>(u: &T) -> Vec<u8> {
     let mut slot = vec![0u8; MODEL_SLOT as usize];
@@ -2245,4 +2281,29 @@ fn missing_texture() -> (u32, u32, Vec<u8>) {
         }
     }
     (16, 16, px)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::backdrop_box;
+    use gs_draw::{Blend, DrawCmd, Texture};
+
+    fn panel(rect: [f32; 4], scissor: Option<[u32; 4]>, texture: Texture) -> DrawCmd {
+        DrawCmd { rect, uv: [0.0, 0.0, 1.0, 1.0], color: [1.0; 4], texture, blend: Blend::LinearAlpha, scissor }
+    }
+
+    #[test]
+    fn the_backdrop_box_covers_every_blurred_panel_within_its_scissor() {
+        let blurred = Texture::Backdrop { texture: 1 };
+        let cmds = [
+            panel([10.0, 20.0, 110.5, 60.0], None, blurred),
+            panel([0.0, 0.0, 1920.0, 1080.0], None, Texture::None),
+            panel([500.0, 900.0, 700.0, 1200.0], Some([0, 0, 600, 1000]), blurred),
+            panel([800.0, 10.0, 900.0, 20.0], Some([0, 0, 100, 100]), blurred),
+        ];
+        // The plain panel is not blurred; the third is cut at its scissor, the fourth to nothing.
+        assert_eq!(backdrop_box(&cmds, (1920, 1080)), Some([10, 20, 590, 980]));
+        assert_eq!(backdrop_box(&cmds[1..2], (1920, 1080)), None);
+        assert_eq!(backdrop_box(&[panel([-50.0, 1000.0, 3000.0, 1500.0], None, blurred)], (1920, 1080)), Some([0, 1000, 1920, 80]), "held to the frame");
+    }
 }

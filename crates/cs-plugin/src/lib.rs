@@ -64,6 +64,11 @@ pub struct VideoNeeds {
     /// Its 2D images blend in linear light ([`gs_draw::Screen::draw_linear`]), where the
     /// adapter can.
     pub linear_blending: bool,
+    /// It draws the view in high range at its own samples and resolves it
+    /// ([`RenderFrame::draw_in_high_range`]): the engine's 4× multisampled target, which would
+    /// then take only that resolve and the 2D drawn over it, is left out (a quarter of the
+    /// bandwidth for those on a weak GPU, the same picture).
+    pub own_multisampling: bool,
 }
 
 /// What the engine knows for a plugin's HUD besides the client HUD and the [`Host`].
@@ -637,6 +642,7 @@ impl Plugins {
             all.unsupported.extend(needs.unsupported);
             all.preferred.extend(needs.preferred);
             all.linear_blending |= needs.linear_blending;
+            all.own_multisampling |= needs.own_multisampling;
         }
         all.preferred.retain(|b| !all.unsupported.contains(b));
         all

@@ -492,8 +492,16 @@ impl Game {
         let fbo = (fullscreen && (config.width, config.height) != vid).then(|| new_fbo(&gpu.device, vid, (config.format, &config.view_formats)));
         let stretch_aspect = crate::cmdline::check_parm("-stretchaspect");
         // 4× MSAA windowed (always) and in the fullscreen FBO unless -nomsaa; none in the
-        // exclusive -nofbo mode (engine-video.md §5.3.9).
-        let samples = if !fullscreen || (fbo_enabled && !crate::cmdline::check_parm("-nomsaa")) { 4 } else { 1 };
+        // exclusive -nofbo mode (engine-video.md §5.3.9). Not in the original: none under a
+        // plugin that multisamples and resolves the view itself (an inset view, which the engine
+        // draws, goes without).
+        let samples = if needs.own_multisampling {
+            1
+        } else if !fullscreen || (fbo_enabled && !crate::cmdline::check_parm("-nomsaa")) {
+            4
+        } else {
+            1
+        };
         let mut renderer = Renderer::new(&gpu.device, &gpu.queue, config.format, samples);
         renderer.set_linear_blending(linear);
         renderer.set_decal_wad(load_decal_wad(&self.fs)?);
