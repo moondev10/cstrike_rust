@@ -144,6 +144,8 @@ pub struct GlyphAtlas {
     /// `x, y, w, h` changed since the renderer last uploaded.
     dirty: Option<[u32; 4]>,
     cells: HashMap<(FontId, char), Option<[u32; 4]>>,
+    /// How many times it filled up and started over.
+    clears: u32,
 }
 
 impl GlyphAtlas {
@@ -155,6 +157,7 @@ impl GlyphAtlas {
             row: 0,
             dirty: None,
             cells: HashMap::new(),
+            clears: 0,
         }
     }
 
@@ -198,7 +201,10 @@ impl GlyphAtlas {
         }
         let rect = font.rasterize(ch).and_then(|cell| {
             let at = self.alloc(cell.width, cell.height).or_else(|| {
-                log::debug!("glyph atlas full; clearing");
+                self.clears += 1;
+                if self.clears.is_power_of_two() {
+                    log::warn!("glyph atlas full ({} cells): starting over, {} times so far", self.cells.len(), self.clears);
+                }
                 self.cells.clear();
                 self.cursor = (0, 0);
                 self.row = 0;

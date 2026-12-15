@@ -55,6 +55,8 @@ pub(super) struct Messages {
     game_title: Option<(TextMessage, f32)>,
     title_half: Option<usize>,
     title_life: Option<usize>,
+    /// When a dropped message was last said in the log (once per 10 s at most).
+    full_said: f32,
 }
 
 /// `XPosition`: -1 centres the line, negative aligns the block right, else a screen fraction;
@@ -114,6 +116,24 @@ impl Messages {
         self.title_life = hud.sprite_index("title_life");
     }
 
+    /// `CHudMessage::Reset` (every `ResetHUD`): no message in any slot, no game title.
+    pub(super) fn reset(&mut self) {
+        self.slots = Default::default();
+        self.game_title = None;
+    }
+
+    /// Every slot is taken: the message is dropped, as in the original. Said in the log (once
+    /// per 10 s at most) with what holds the slots.
+    fn full(&mut self, now: f32) -> bool {
+        let full = self.slots.iter().all(Option::is_some);
+        if full && (now - self.full_said).abs() >= 10.0 {
+            let held: Vec<String> = self.slots.iter().flatten().map(|s| format!("{:.2}..{:.2} {:?}", s.start, end(s), s.msg.message.chars().take(24).collect::<String>())).collect();
+            log::warn!("HUD message dropped at {now:.2}: every slot taken: {}", held.join(" | "));
+            self.full_said = now;
+        }
+        full
+    }
+
     /// `HudText`, `HudTextPro`, `HudTextArgs`, `GameTitle`; `false` for other messages.
     pub(super) fn msg(&mut self, name: &str, r: &mut MsgReader, now: f32, eng: &mut dyn HudEngine) -> bool {
         match name {
@@ -143,7 +163,7 @@ impl Messages {
     /// `CHudMessage::MessageAdd` into the first free slot. A name missing from titles.txt is
     /// shown as a plain scan-out message (the HLSDK `g_pCustomMessage`).
     fn add(&mut self, name: &str, hint: bool, font: Font, args: &[String], now: f32, eng: &mut dyn HudEngine) {
-        if self.slots.iter().all(Option::is_some) {
+        if self.full(now) {
             return;
         }
         let key = name.strip_prefix('#').unwrap_or(name);
@@ -207,6 +227,9 @@ impl Messages {
     /// resends a message many times a second piles up slots of it, which overlap, each timed
     /// from its own start, so it shows steadily however often another message comes between.
     fn insert(&mut self, source: Source, font: Font, args: &[String], hint: bool, now: f32, eng: &mut dyn HudEngine) {
+        if self.full(now) {
+            return;
+        }
         let Some(free) = self.slots.iter().position(Option::is_none) else { return };
         let mut slot = Slot { source, args: args.to_vec(), start: now, font, hint, msg: TextMessage::default(), text: None };
         if !self.refresh(&mut slot, eng) {

@@ -1664,6 +1664,7 @@ impl Hud {
         self.nightvision.on = false;
         self.scenario.reset();
         self.status_bar.reset();
+        self.messages.reset();
         self.concussion = 0;
         // The bots that were talking go quiet.
         for ent in std::mem::take(&mut self.voice_bots) {
