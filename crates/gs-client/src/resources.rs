@@ -113,7 +113,7 @@ pub fn write_consistency(w: &mut MsgWriter, fs: &FileSystem, list: &ResourceList
 /// out, the answer, a digest, would let a server probe for and fingerprint any file on the disk,
 /// so such a name counts as missing (docs/deviations.md "Security").
 fn consistency_file(fs: &FileSystem, path: &str) -> Option<PathBuf> {
-    let found = fs.resolve_in(path, Some(gs_fs::PathId::GameConfig)).or_else(|_| fs.resolve(path)).ok()?;
+    let found = fs.resolve_with_parents(path, Some(gs_fs::PathId::GameConfig)).or_else(|_| fs.resolve_with_parents(path, None)).ok()?;
     if !path.split(['/', '\\']).any(|part| part == "..") {
         return Some(found);
     }

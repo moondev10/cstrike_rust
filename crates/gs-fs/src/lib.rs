@@ -294,11 +294,19 @@ impl FileSystem {
     /// Absolute path of the highest-priority file matching `game_path`, optionally restricted to one path ID.
     pub fn resolve_in(&self, game_path: &str, id: Option<PathId>) -> Result<PathBuf, FsError> {
         let parts = split_game_path(game_path)?;
-        self.paths()
-            .iter()
-            .filter(|sp| id.is_none_or(|id| sp.id == id))
-            .find_map(|sp| find_case_insensitive(&sp.dir, &parts))
-            .ok_or_else(|| FsError::NotFound(game_path.to_owned()))
+        self.find_in(&parts, id).ok_or_else(|| FsError::NotFound(game_path.to_owned()))
+    }
+
+    /// [`FileSystem::resolve_in`] as FileSystem_Stdio resolves, `..` walking out of the search
+    /// path (`../hw.dll` from `cstrike/` is the install directory's): only for the file
+    /// consistency check, which keeps what it answers for inside the install directory.
+    pub fn resolve_with_parents(&self, game_path: &str, id: Option<PathId>) -> Result<PathBuf, FsError> {
+        let parts = split_path(game_path)?;
+        self.find_in(&parts, id).ok_or_else(|| FsError::NotFound(game_path.to_owned()))
+    }
+
+    fn find_in(&self, parts: &[&str], id: Option<PathId>) -> Option<PathBuf> {
+        self.paths().iter().filter(|sp| id.is_none_or(|id| sp.id == id)).find_map(|sp| find_case_insensitive(&sp.dir, parts))
     }
 
     pub fn resolve(&self, game_path: &str) -> Result<PathBuf, FsError> {
@@ -323,10 +331,6 @@ impl FileSystem {
     /// for writing), with its directories created.
     pub fn write_path(&self, game_path: &str, id: PathId) -> Result<PathBuf, FsError> {
         let parts = split_game_path(game_path)?;
-        // Writes stay inside the search path (server-supplied download names arrive here).
-        if parts.contains(&"..") {
-            return Err(FsError::InvalidPath(game_path.to_owned()));
-        }
         let root = self
             .paths()
             .iter()
@@ -436,14 +440,34 @@ fn wildcard_match(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|&c| c == '*')
 }
 
-/// The components of a relative game path. FileSystem_Stdio joins each search path and the
-/// name, so `..` walks out of the search path (`../demoplayer.dll` from `cstrike/` is the
-/// install directory's file); absolute paths and drive letters are refused.
+/// The components of a relative game path (a name the game or a server gives). Not in the
+/// original: no `..` (FileSystem_Stdio joins each search path and the name, so a server's
+/// precache, sound or demo name could reach any file on the disk) and no Windows device names
+/// (opening `sound/com1.wav` opens a serial port, which can block the game); absolute paths and
+/// drive letters are refused, as in the original.
 fn split_game_path(game_path: &str) -> Result<Vec<&str>, FsError> {
-    if game_path.contains(':') || game_path.starts_with(['/', '\\']) {
+    let parts = split_path(game_path)?;
+    if parts.contains(&"..") {
         return Err(FsError::InvalidPath(game_path.to_owned()));
     }
-    Ok(game_path.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect())
+    Ok(parts)
+}
+
+/// The components of a relative path, `..` kept (see [`FileSystem::resolve_with_parents`]).
+fn split_path(game_path: &str) -> Result<Vec<&str>, FsError> {
+    let parts: Vec<&str> = game_path.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect();
+    if game_path.contains(':') || game_path.starts_with(['/', '\\']) || parts.iter().any(|p| is_device_name(p)) {
+        return Err(FsError::InvalidPath(game_path.to_owned()));
+    }
+    Ok(parts)
+}
+
+/// Whether path component `part` names a Windows device (`con`, `nul`, `com1`, …, with or
+/// without an extension, any case, trailing spaces ignored).
+pub fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ').to_ascii_lowercase();
+    let numbered = stem.len() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem.as_bytes()[3].is_ascii_digit();
+    numbered || matches!(stem.as_str(), "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$")
 }
 
 fn find_case_insensitive(root: &Path, parts: &[&str]) -> Option<PathBuf> {
@@ -483,16 +507,31 @@ mod tests {
     }
 
     #[test]
-    fn parent_components_resolve_for_reads_but_not_writes() {
+    fn names_never_leave_the_search_paths_but_the_consistency_resolver_may() {
         let tmp = std::env::temp_dir().join(format!("gs-fs-parent-{}", std::process::id()));
         let game = tmp.join("cstrike");
         fs::create_dir_all(&game).ok();
         fs::write(tmp.join("DemoPlayer.dll"), b"module").ok();
         let fs_ = FileSystem::new(vec![SearchPath { dir: game.clone(), id: PathId::Game, writable: true }]);
-        assert_eq!(fs_.read("../demoplayer.dll").ok().as_deref(), Some(&b"module"[..]));
+        for name in ["../demoplayer.dll", "sound/../../demoplayer.dll"] {
+            assert!(matches!(fs_.read(name), Err(FsError::InvalidPath(_))), "{name}");
+            assert!(!fs_.exists(name), "{name}");
+        }
+        assert!(fs_.resolve_with_parents("../demoplayer.dll", None).is_ok(), "the consistency check's own resolver");
         assert!(matches!(fs_.write("../evil.cfg", PathId::Game, b"x"), Err(FsError::InvalidPath(_))));
         assert!(!tmp.join("evil.cfg").exists());
         fs::remove_dir_all(&tmp).ok();
+    }
+
+    #[test]
+    fn device_names_are_refused_in_any_component() {
+        for bad in ["sound/com1.wav", "CON", "models/nul.mdl", "lpt9/x.spr", "sound/aux .wav", "conout$"] {
+            assert!(matches!(split_game_path(bad), Err(FsError::InvalidPath(_))), "{bad}");
+            assert!(matches!(split_path(bad), Err(FsError::InvalidPath(_))), "{bad}");
+        }
+        for ok in ["sound/console.wav", "models/comx.mdl", "maps/com.bsp"] {
+            assert!(split_game_path(ok).is_ok(), "{ok}");
+        }
     }
 
     #[test]

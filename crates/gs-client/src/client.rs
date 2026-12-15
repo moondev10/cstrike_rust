@@ -1824,23 +1824,7 @@ fn is_safe_download(name: &str) -> bool {
         && extension.is_some_and(|ext| ALLOWED.contains(&ext))
         && !PROTECTED.iter().any(|p| lower.contains(p))
         && !in_resource
-        && !has_device_name(&lower)
-}
-
-/// A path component naming a Windows device (`con`, `nul`, `com1`, …, with or without an
-/// extension): opening it for writing opens the device (a serial port can block the game).
-fn has_device_name(lower: &str) -> bool {
-    lower.split(['/', '\\']).any(|part| {
-        let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ');
-        let numbered = stem.len() == 4
-            && (stem.starts_with("com") || stem.starts_with("lpt"))
-            && stem.as_bytes()[3].is_ascii_digit();
-        numbered
-            || matches!(
-                stem,
-                "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$"
-            )
-    })
+        && !lower.split(['/', '\\']).any(gs_fs::is_device_name)
 }
 
 #[cfg(test)]
