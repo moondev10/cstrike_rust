@@ -31,6 +31,12 @@ impl<'a> Reader<'a> {
         Ok(out)
     }
 
+    /// Bytes left after the read position: caps a capacity a file's count asks for, so a short
+    /// file cannot make an allocation of its own choosing.
+    pub(crate) fn remaining(&self) -> usize {
+        self.data.len() - self.pos
+    }
+
     fn array<const N: usize>(&mut self) -> Result<[u8; N], FormatError> {
         let mut out = [0u8; N];
         out.copy_from_slice(self.bytes(N)?);

@@ -56,7 +56,8 @@ impl Wad {
             return Err(FormatError::Invalid { what: WHAT, detail: format!("bad directory {count}@{table}") });
         };
         let mut r = Reader::at(&data, table, WHAT)?;
-        let mut lumps = Vec::with_capacity(count);
+        // A directory entry takes 32 bytes: a short file cannot ask for ~100 GB.
+        let mut lumps = Vec::with_capacity(count.min(r.remaining() / 32));
         for _ in 0..count {
             let offset = r.i32()?;
             let disk_size = r.i32()?;
@@ -126,6 +127,14 @@ mod tests {
         data.extend_from_slice(&40i32.to_le_bytes());
         data.extend_from_slice(&100i32.to_le_bytes());
         data.extend_from_slice(&[0u8; 24]);
+        assert!(matches!(Wad::parse(data), Err(FormatError::Truncated { .. })));
+    }
+
+    #[test]
+    fn a_huge_lump_count_in_a_short_file_is_an_error_not_an_allocation() {
+        let mut data = b"WAD3".to_vec();
+        data.extend_from_slice(&i32::MAX.to_le_bytes());
+        data.extend_from_slice(&12i32.to_le_bytes());
         assert!(matches!(Wad::parse(data), Err(FormatError::Truncated { .. })));
     }
 }

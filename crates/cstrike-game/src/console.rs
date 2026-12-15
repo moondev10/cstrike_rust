@@ -79,6 +79,10 @@ pub struct Movie {
 pub fn new_console() -> Console {
     let mut console = Console::new(true);
     for &(name, default, f) in crate::engine_cvars::CVARS {
+        // Not in the original: GameUI runs `ui_cmd_on_connect` as the player's own command at
+        // every sign-on, so server text that set it would run what it may not (`quit`, `bind`,
+        // `rcon_address` and `rcon` to send the password away).
+        let f = if name == "ui_cmd_on_connect" { f | flags::LOCAL_ONLY } else { f };
         // The console layer registers `cl_filterstuffcmd` and `developer` itself.
         if console.cvars.find(name).is_none() {
             console.register_cvar(name, default, f);

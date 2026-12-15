@@ -1141,8 +1141,10 @@ impl Hud {
         let mut first = true;
         while let Some((tok, r)) = com_parse(rest, false) {
             rest = r;
-            // SendRebuyString skips ExtraCash (strcasecmp).
-            if rebuy && tok.eq_ignore_ascii_case(b"ExtraCash") {
+            // SendRebuyString skips ExtraCash (strcasecmp). Not in the original: a token with a
+            // quote or a line break (a file the server sent, where the game has none) is
+            // skipped, as it would end the quoted command and run what follows.
+            if (rebuy && tok.eq_ignore_ascii_case(b"ExtraCash")) || tok.iter().any(|&b| matches!(b, b'"' | b'\n' | b'\r')) {
                 continue;
             }
             if !first {

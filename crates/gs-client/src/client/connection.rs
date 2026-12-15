@@ -319,7 +319,8 @@ impl Client {
             return;
         };
         // CL_IsAllowedOOBSource (the connect address or the rcon target) guards every case
-        // except `I`, `G` and unknown commands.
+        // except `I` and unknown commands; `G` too here, not in the original: from anyone it
+        // would switch a connecting client to a multicast group of the sender's choosing.
         let allowed = Some(from) == self.server || Some(from) == self.rcon_adr;
         match reply {
             OobReply::Info(info) => {
@@ -332,7 +333,7 @@ impl Client {
                 challenge,
                 auth_protocol,
                 group,
-            } if self.state == State::Connecting => {
+            } if self.state == State::Connecting && allowed => {
                 self.challenge = challenge;
                 match auth_protocol {
                     2 | 0xFF => self.listen(&group),

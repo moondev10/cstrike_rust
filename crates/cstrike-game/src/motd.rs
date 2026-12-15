@@ -33,10 +33,13 @@ const MAX_PAGE: u64 = 4 * 1024 * 1024;
 /// Chrome's redirect limit.
 const MAX_REDIRECTS: usize = 20;
 
-/// The HTTP agent (redirects handled here, so every `Set-Cookie` is stored) and the jar.
+/// The HTTP agents (redirects handled here, so every `Set-Cookie` is stored) and the jar.
 #[derive(Clone)]
 struct Http {
+    /// Public addresses only, checked on the addresses it connects to ([`gs_client::public_agent`]).
     agent: ureq::Agent,
+    /// For a local server's pages: any address.
+    local_agent: ureq::Agent,
     cookies: Arc<Mutex<CookieStore>>,
     /// The game server is on a local address: the page may load from the local network too.
     server_local: bool,
@@ -74,7 +77,7 @@ impl MotdBrowser {
             .unwrap_or_default();
         let (tx, rx) = channel();
         Self {
-            http: Http { agent: config.into(), cookies: Arc::new(Mutex::new(store)), server_local: false },
+            http: Http { agent: gs_client::public_agent(config.clone()), local_agent: config.into(), cookies: Arc::new(Mutex::new(store)), server_local: false },
             jar,
             tx,
             rx,
@@ -221,7 +224,8 @@ impl Http {
                 let store = self.cookies.lock().unwrap_or_else(PoisonError::into_inner);
                 store.get_request_values(&url).map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ")
             };
-            let mut req = self.agent.get(url.as_str()).header("Accept", accept).header("Accept-Language", ACCEPT_LANGUAGE).header("Accept-Charset", ACCEPT_CHARSET);
+            let agent = if self.server_local { &self.local_agent } else { &self.agent };
+            let mut req = agent.get(url.as_str()).header("Accept", accept).header("Accept-Language", ACCEPT_LANGUAGE).header("Accept-Charset", ACCEPT_CHARSET);
             if let Some(r) = referer {
                 req = req.header("Referer", r);
             }

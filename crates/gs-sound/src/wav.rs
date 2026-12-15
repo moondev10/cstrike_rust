@@ -3,6 +3,12 @@
 
 /// The mixer's base rate (`shm->speed`).
 pub const BASE_RATE: i32 = 11025;
+/// Not in the original: lower rates (upsampled more than 11× to the base rate) are refused, and
+/// so is a sound longer than [`MAX_LENGTH`] once resampled, so a small file cannot make the game
+/// allocate gigabytes and spend seconds filling them.
+const MIN_RATE: i32 = 1000;
+/// About 50 minutes at the base rate: 64 MiB of 16-bit samples.
+const MAX_LENGTH: i32 = 1 << 25;
 /// RIFF chunks larger than this abort the walk.
 const MAX_CHUNK: u32 = 100 * 1024 * 1024;
 /// A chunk's id and size before its body; its size field.
@@ -150,20 +156,26 @@ pub fn load(d: &[u8], hisound: bool) -> Result<SfxCache, String> {
     if info.channels != 1 {
         return Err("is a stereo sample".into());
     }
-    if info.rate == 0 || info.dataofs >= d.len() {
+    if info.rate < MIN_RATE || info.dataofs >= d.len() {
         return Err("Invalid wav info".into());
     }
     if !matches!(info.width, 1 | 2) {
         return Err("Invalid sample width".into());
     }
     let data = &d[info.dataofs..];
+    // Not in the original, which reads on past the file: the samples the header claims, cut to
+    // the ones there.
+    let samples = info.samples.min(i32::try_from(data.len() / info.width as usize).unwrap_or(i32::MAX));
     let mut stepscale = info.rate as f32 / BASE_RATE as f32;
     let mut speed = BASE_RATE;
     if stepscale == 2.0 && hisound {
         stepscale = 1.0;
         speed = 2 * BASE_RATE;
     }
-    let length = (info.samples as f32 / stepscale) as i32;
+    let length = (samples as f32 / stepscale) as i32;
+    if length > MAX_LENGTH {
+        return Err("is too long".into());
+    }
     let loopstart = if info.loopstart == -1 { -1 } else { (info.loopstart as f32 / stepscale) as i32 };
     let input = |i: usize| -> i32 {
         if info.width == 2 {
@@ -249,5 +261,15 @@ pub(crate) mod tests {
         let sc = load(&wav(44100, 16, &data, None), true).unwrap();
         assert_eq!(sc.samples, Samples::S16(vec![0, 400]));
         assert!(load(&wav(11025, 24, &[0; 6], None), true).is_err());
+    }
+
+    #[test]
+    fn a_small_file_cannot_make_a_huge_sound() {
+        let mut w = wav(11025, 8, &[0x80], None);
+        let size_at = w.len() - 5;
+        w[size_at..size_at + 4].copy_from_slice(&(50u32 << 20).to_le_bytes());
+        let sc = load(&w, false).unwrap();
+        assert_eq!(sc.length, 1, "the header's 50 MiB of samples cut to the one there");
+        assert!(load(&wav(1, 8, &[0x80; 64], None), false).is_err(), "1 Hz would resample a byte to 11025 samples");
     }
 }

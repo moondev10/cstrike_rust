@@ -158,7 +158,8 @@ const ENGINE_COMMANDS: &[(&str, u32, Handler)] = &[
     ("save", 0, Handler::Host),
     ("autosave", 0, Handler::Host),
     ("writecfg", cmd_flags::PRIVILEGED, Handler::Host),
-    ("+voicerecord", 0, Handler::Host),
+    // Not in the original (flag 0): server text could switch the microphone on and send it.
+    ("+voicerecord", cmd_flags::PRIVILEGED, Handler::Host),
     ("-voicerecord", 0, Handler::Host),
     ("startdemos", 0, Handler::Host),
     ("demos", 0, Handler::Host),
@@ -521,7 +522,7 @@ impl Console {
         }
         let Some(var) = self.cvars.find(name).filter(|v| privileged || v.flags & cvar_flags::HIDDEN == 0).cloned() else { return false };
         if !privileged
-            && (var.flags & cvar_flags::PRIVILEGED != 0
+            && (var.flags & (cvar_flags::PRIVILEGED | cvar_flags::LOCAL_ONLY) != 0
                 || (filter && (var.flags & cvar_flags::FILTERSTUFFTEXT != 0 || has_filtered_prefix(&var.name))))
         {
             host.print(&format!("{} is a privileged variable\n", var.name));

@@ -21,4 +21,5 @@ pub mod voice;
 
 pub use client::{Client, ClientConfig, ClientEvent, NetStats, PlayerDecal, State, UiEvent};
 pub use entities::{ClEntity, LinkKind};
+pub use http::public_agent;
 pub use predict::{LocalState, SimState};

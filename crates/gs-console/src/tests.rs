@@ -166,6 +166,21 @@ fn filtered_lines_cannot_run_privileged_commands_or_touch_privileged_cvars() {
 }
 
 #[test]
+fn server_text_cannot_start_the_microphone_or_set_a_local_only_cvar() {
+    let mut c = Console::new(true);
+    c.register_cvar("ui_cmd_on_connect", "", cvar_flags::LOCAL_ONLY);
+    let mut h = connected();
+    c.execute_string(&mut h, "+voicerecord", false);
+    c.execute_string(&mut h, "ui_cmd_on_connect\t\"quit\"", false);
+    assert_eq!(h.printed, "Could not execute privileged command +voicerecord\nui_cmd_on_connect is a privileged variable\n");
+    assert_eq!(c.cvars.string("ui_cmd_on_connect"), "");
+    c.execute_string(&mut h, "-voicerecord", false);
+    assert_eq!(h.commands, [vec!["-voicerecord".to_owned(), "privileged=false".to_owned()]], "a server may still stop it");
+    c.execute_string(&mut h, "ui_cmd_on_connect \"quit\"", true);
+    assert_eq!(c.cvars.string("ui_cmd_on_connect"), "quit", "the player sets it");
+}
+
+#[test]
 fn aliases_from_stufftext_stay_unprivileged() {
     let mut c = Console::new(true);
     let mut h = connected();

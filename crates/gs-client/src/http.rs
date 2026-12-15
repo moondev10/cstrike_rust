@@ -4,7 +4,7 @@
 //! once everything finished the client `retry`s, and the server+map key keeps HTTP from being
 //! tried again for it this process. The loading dialog follows along: each start moves the
 //! "Http" progress to `total − queued`, and the running requests' average percentage drives
-//! the secondary bar. The requests share one agent, which keeps its connections to the server
+//! the secondary bar. The requests share an agent, which keeps its connections to the server
 //! for the next files, and give up on a server that does not answer or send ([`TIMEOUTS`]).
 
 use std::collections::{HashSet, VecDeque};
@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gs_fs::{FileSystem, PathId};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 
 /// `CDownloadManager`'s parallel request limit.
 const MAX_ACTIVE: usize = 5;
@@ -63,23 +65,50 @@ pub struct HttpDownloads {
     last_pct: i32,
     /// The file the secondary progress text names (the latest started).
     current: String,
-    /// The requests' agent: its pool keeps the connections between them.
+    /// The requests' agents (public addresses only; anything, for a local server): their pools
+    /// keep the connections between requests.
     agent: ureq::Agent,
+    local_agent: ureq::Agent,
 }
 
 impl Default for HttpDownloads {
     fn default() -> Self {
         let (tx, rx) = channel();
         let [connect, response, body] = TIMEOUTS;
-        let agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .max_redirects(0)
             .http_status_as_error(false)
             .timeout_connect(Some(connect))
             .timeout_recv_response(Some(response))
             .timeout_recv_body(Some(body))
-            .build()
-            .into();
-        Self { tried: HashSet::new(), queue: VecDeque::new(), active: Vec::new(), next_id: 0, tx, rx, total: 0, last_pct: -1, current: String::new(), agent }
+            .build();
+        let (agent, local_agent) = (public_agent(config.clone()), config.into());
+        Self { tried: HashSet::new(), queue: VecDeque::new(), active: Vec::new(), next_id: 0, tx, rx, total: 0, last_pct: -1, current: String::new(), agent, local_agent }
+    }
+}
+
+/// An agent for the requests a server asks for that may reach public addresses only, checked on
+/// the very addresses it connects to: a name that answered an earlier check (and the address
+/// rule's own lookup) with a public address and now with this machine or its network (DNS
+/// rebinding) gets nowhere. Through a proxy the proxy resolves the name; only the check before
+/// the request covers it then.
+pub fn public_agent(config: ureq::config::Config) -> ureq::Agent {
+    ureq::Agent::with_parts(config, DefaultConnector::new(), PublicOnly::default())
+}
+
+/// [`DefaultResolver`] failing on any local address but a configured proxy's.
+#[derive(Debug, Default)]
+struct PublicOnly(DefaultResolver);
+
+impl Resolver for PublicOnly {
+    fn resolve(&self, uri: &ureq::http::Uri, config: &ureq::config::Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let addrs = self.0.resolve(uri, config, timeout)?;
+        let to_proxy = config.proxy().is_some_and(|p| p.uri().authority() == uri.authority());
+        if to_proxy || addrs.iter().all(|a| !gs_common::net::is_local(a.ip())) {
+            Ok(addrs)
+        } else {
+            Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{uri}: a local address"))))
+        }
     }
 }
 
@@ -174,7 +203,7 @@ impl HttpDownloads {
             let pct = Arc::new(AtomicU32::new(0f32.to_bits()));
             let worker_pct = pct.clone();
             let server_local = req.server_local;
-            let agent = self.agent.clone();
+            let agent = if server_local { self.local_agent.clone() } else { self.agent.clone() };
             std::thread::spawn(move || {
                 let _ = tx.send((id, fetch(&agent, &url, &worker_pct, server_local)));
             });
@@ -241,4 +270,18 @@ fn fetch(agent: &ureq::Agent, url: &str, pct: &AtomicU32, server_local: bool) ->
         }
     }
     (!body.is_empty()).then_some(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_public_agent_refuses_a_local_address_where_it_connects() {
+        let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else { return };
+        let Ok(addr) = listener.local_addr() else { return };
+        let config = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(2))).build();
+        let got = public_agent(config).get(&format!("http://{addr}/")).call();
+        assert!(matches!(&got, Err(ureq::Error::Io(e)) if e.kind() == std::io::ErrorKind::PermissionDenied), "{got:?}");
+    }
 }

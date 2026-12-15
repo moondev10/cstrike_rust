@@ -71,18 +71,22 @@ These are deliberate. Everything else is meant to match the original.
 
 **Security**
 - Server-sent commands cannot run commands that write or delete files, set privileged cvars or
-  redirect logs (`writeid`, `condebug`, `logaddress`, `hpkremove`, …).
+  redirect logs (`writeid`, `condebug`, `logaddress`, `hpkremove`, …), switch the microphone on
+  (`+voicerecord`), or set `ui_cmd_on_connect`, which the game runs as the player's own command.
 - Values written to `config.cfg` cannot break out of their quotes.
 - Downloads are limited to the formats the game reads (`bsp mdl spr wav mp3 wad tga bmp txt res sc`).
   Nothing goes under `resource/`, Windows device names are refused, and so are transfers over 64 MiB.
 - No name the game opens (a server's precache, sound, map, demo or music name) can leave the
   game's folders (`..`) or name a Windows device. File-consistency checks answer only for files
   inside the Half-Life folder.
-- MOTD pages and HTTP downloads cannot reach this machine or its LAN unless the game server is on it.
+- MOTD pages and HTTP downloads cannot reach this machine or its LAN unless the game server is on it,
+  checked on the very addresses they connect to (no DNS rebinding).
+- A multicast (`G`) reply is taken only from the server being connected to.
 - The Steam API library is loaded only from `CSTRIKE_GAME_STEAM_API` or the executable's directory,
   never from the working directory.
-- Malformed voice packets, and maps that would overflow the stack, loop forever or exceed GPU
-  limits, no longer crash or hang the client.
+- Malformed voice packets, maps that would overflow the stack, loop forever or exceed GPU limits,
+  and sprites, WADs or WAVs whose headers claim more than the file holds no longer crash or hang
+  the client.
 
 **MOTD.** HTML MOTDs are shown in a locked-down WebView2, not CEF 18:
 - no JavaScript and no sound;

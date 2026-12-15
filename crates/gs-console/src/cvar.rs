@@ -19,6 +19,10 @@ pub mod flags {
     pub const FILTERCHARS: u32 = 0x1000;
     /// Values that look like paths outside the game are refused.
     pub const NOBADPATHS: u32 = 0x2000;
+    /// Not in the original: server text cannot set it, as if privileged, but its query answers
+    /// with the value as the original's does. For a cvar the game later runs as the player's own
+    /// command (`ui_cmd_on_connect`).
+    pub const LOCAL_ONLY: u32 = 0x2000_0000;
     /// Not in the original: a cvar the original client lacks (`cl_predlog`), which the server
     /// neither sees nor sets. Its query answers as for no such cvar, and server text passes over
     /// it as an unknown name.

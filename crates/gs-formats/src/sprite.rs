@@ -119,7 +119,8 @@ impl Sprite {
         let raw = r.bytes(colors * 3)?;
         let mut palette: Vec<[u8; 3]> = raw.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
         palette.resize(256, [0, 0, 0]);
-        let mut frames = Vec::with_capacity(numframes as usize);
+        // A frame takes at least its 4-byte type: a short file cannot ask for ~100 GB.
+        let mut frames = Vec::with_capacity((numframes as usize).min(r.remaining() / 4));
         for _ in 0..numframes {
             if r.i32()? == 0 {
                 frames.push(SpriteFrameSlot::Single(frame(&mut r)?));
@@ -189,6 +190,14 @@ mod tests {
     fn rejects_bad_versions() {
         let mut b = sprite_bytes(2, 0);
         b[4] = 1;
+        assert!(Sprite::parse(&b).is_err());
+    }
+
+    #[test]
+    fn a_huge_frame_count_in_a_short_file_is_an_error_not_an_allocation() {
+        let mut b = sprite_bytes(2, 0);
+        b[28..32].copy_from_slice(&i32::MAX.to_le_bytes());
+        b.truncate(42 + 256 * 3);
         assert!(Sprite::parse(&b).is_err());
     }
 }

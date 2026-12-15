@@ -21,8 +21,8 @@ pub fn is_local(ip: IpAddr) -> bool {
 
 /// Whether a request a server asked for may go to `host:port`: always when the server itself is
 /// local (a LAN game), else only when every address the name resolves to is public. A name that
-/// does not resolve is refused. The HTTP client resolves the name again, so a resolver that
-/// answers differently the second time is not covered.
+/// does not resolve is refused. The HTTP client resolves the name again, so its agent repeats the
+/// rule on the addresses it connects to (`gs_client::public_agent`).
 pub fn request_allowed(host: &str, port: u16, server_local: bool) -> bool {
     server_local || allowed_addrs(host, port, false).is_some()
 }
