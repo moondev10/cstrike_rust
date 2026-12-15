@@ -538,17 +538,18 @@ impl Ammo {
     }
 
     pub(super) fn draw(&mut self, hud: &Hud, eng: &mut dyn HudEngine) {
-        if !hud.has_suit() || hud.hide & (hide::WEAPONS | hide::ALL) != 0 {
-            return;
-        }
-        // HLTV: no weapon HUD; only the in-eye crosshair.
-        if eng.spectate_only() {
+        // In-eye spectating only draws the crosshair (of the watched player's gun), alive with a
+        // suit or not; an HLTV connection draws nothing else in any mode.
+        if hud.state.user1 == 4 || eng.spectate_only() {
             if hud.state.user1 == 4
                 && hud.hide & hide::CROSSHAIR == 0
                 && let Some(id) = self.current
             {
                 self.draw_crosshair(hud, id, eng);
             }
+            return;
+        }
+        if !hud.has_suit() || hud.hide & (hide::WEAPONS | hide::ALL) != 0 {
             return;
         }
         if hud.hide & hide::CROSSHAIR == 0

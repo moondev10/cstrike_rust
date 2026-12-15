@@ -45,6 +45,9 @@ pub(super) struct Engine {
     layers: Vec<(HudLayer, usize)>,
     /// What went to the console.
     pub(super) console: String,
+    /// Whether the crosshair is the engine's ([`HudEngine::draw_crosshair`]), and how many it drew.
+    replace_crosshair: bool,
+    crosshairs: usize,
 }
 
 impl Engine {
@@ -63,7 +66,7 @@ impl Engine {
         let weapons = "2\nweapon 640 640hud2 0 0 170 45\nweapon_s 640 640hud5 0 0 170 45\n";
         let files = HashMap::from([("sprites/hud.txt".to_owned(), hud_txt), ("sprites/weapon_ak47.txt".to_owned(), weapons.to_owned())]);
         let cvars = HashMap::from([("hud_fastswitch".to_owned(), "0".to_owned())]);
-        Self { screen, files, cvars, server: Vec::new(), client: Vec::new(), sounds: Vec::new(), titles: HashMap::new(), motd: Vec::new(), layers: Vec::new(), console: String::new() }
+        Self { screen, files, cvars, server: Vec::new(), client: Vec::new(), sounds: Vec::new(), titles: HashMap::new(), motd: Vec::new(), layers: Vec::new(), console: String::new(), replace_crosshair: false, crosshairs: 0 }
     }
 }
 
@@ -144,6 +147,12 @@ impl HudEngine for Engine {
     }
     fn draw_extensions(&mut self, _hud: &Hud, layer: HudLayer) {
         self.layers.push((layer, self.screen.list.len()));
+    }
+    fn replaces(&self, element: HudElement) -> bool {
+        self.replace_crosshair && element == HudElement::Crosshair
+    }
+    fn draw_crosshair(&mut self) {
+        self.crosshairs += 1;
     }
 }
 
@@ -244,6 +253,26 @@ fn slot_key_opens_the_list_and_attack_confirms_it() {
     assert_eq!(out, SelectionOutcome { weaponselect: Some(28), release_attack: true });
     assert_eq!(eng.server, ["weapon_ak47"]);
     assert_eq!(hud.confirm_selection(true, &mut eng), SelectionOutcome::default(), "the list closed");
+}
+
+#[test]
+fn an_in_eye_spectator_draws_the_watched_players_crosshair_and_no_other_spectator_does() {
+    let mut eng = Engine::new();
+    eng.replace_crosshair = true;
+    eng.cvar_set("hud_draw", "1");
+    let mut hud = hud(&mut eng);
+    hud.msg("WeaponList", &weapon_list("weapon_ak47", 2, 90, 0, 1, 28), &mut eng);
+    // Dead: no suit; the server mirrors the watched player's gun (`Observer_CheckProperties`).
+    hud.update_client_data(ClientState::default(), 90.0, &eng);
+    hud.state.user1 = 4;
+    hud.msg("CurWeapon", &[1, 28, 0], &mut eng);
+    hud.redraw(1.0, false, &mut eng);
+    assert_eq!(eng.crosshairs, 1, "in-eye");
+    for mode in [1, 2, 3, 5, 6] {
+        hud.state.user1 = mode;
+        hud.redraw(1.1, false, &mut eng);
+    }
+    assert_eq!(eng.crosshairs, 1, "chase, free look and the overview draw none");
 }
 
 #[test]

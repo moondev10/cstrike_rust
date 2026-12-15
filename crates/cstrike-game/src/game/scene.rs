@@ -32,6 +32,9 @@ impl Running {
         // g_iUser1..3 (HUD_ProcessPlayerState, or chosen locally on an HLTV connection).
         let users = [self.hud.state.user1, self.hud.state.user2, self.hud.state.user3];
         let hltv = self.client.spectator();
+        // Watching through a player's eyes: their punch, which the server's client data carries
+        // (`UpdateClientData` fills it from the target); the prediction of a spectator has none.
+        let punch = if users[0] == 4 && !hltv && replay.is_none() { cd.punchangle() } else { punch };
         let pip = self.console.cvars.value("spec_pip");
         self.client_events.observer = (users[0], users[1]);
         // CL_IsThirdPerson: the camera, or watching one's own body.
@@ -720,7 +723,9 @@ impl Running {
             let motion = cs_plugin::ViewMotion {
                 eye: eye.vieworg,
                 eye_angles: eye.viewangles,
-                aim: cl_viewangles,
+                // The angles aimed: one's own (the mouse's); watching someone, theirs (the view
+                // without its punch), not the spectator's own mouse.
+                aim: if own { cl_viewangles } else { [0, 1, 2].map(|k| eye.viewangles[k] - view_punch[k]) },
                 punch: view_punch,
                 origin,
                 velocity,
