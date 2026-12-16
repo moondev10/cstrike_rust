@@ -85,10 +85,22 @@ impl Resampler {
         let mut music = shared.music.lock().unwrap_or_else(PoisonError::into_inner);
         for (i, frame) in data.chunks_mut(channels.max(1)).enumerate() {
             let s = self.next(&mut q, &mut music, self.extra.get(i).copied().unwrap_or_default());
-            for (i, out) in frame.iter_mut().enumerate() {
-                *out = convert(s[i.min(1)]);
+            for (c, out) in frame.iter_mut().enumerate() {
+                *out = convert(speaker(s, channels, c));
             }
         }
+    }
+}
+
+/// What speaker `c` of a device with `channels` plays of stereo frame `s`: front left and
+/// right the frame's sides, a mono device their mix, the other speakers (centre, LFE,
+/// surrounds) nothing, as for any stereo source. A virtual surround headset spatializes every
+/// speaker it is given: one side copied onto the others is heard again from each of them.
+fn speaker(s: [f32; 2], channels: usize, c: usize) -> f32 {
+    match (channels, c) {
+        (1, _) => (s[0] + s[1]) * 0.5,
+        (_, 0 | 1) => s[c],
+        _ => 0.0,
     }
 }
 
@@ -158,5 +170,19 @@ impl Device {
         if let Ok(mut q) = self.shared.queue.lock() {
             q.extend(frames);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::speaker;
+
+    #[test]
+    fn stereo_plays_on_the_front_pair_alone() {
+        let s = [0.5, -0.25];
+        let surround: Vec<f32> = (0..8).map(|c| speaker(s, 8, c)).collect();
+        assert_eq!(surround, [0.5, -0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], "no side copied onto the centre, LFE or surrounds");
+        assert_eq!([speaker(s, 2, 0), speaker(s, 2, 1)], [0.5, -0.25]);
+        assert_eq!(speaker(s, 1, 0), 0.125, "mono: both sides");
     }
 }

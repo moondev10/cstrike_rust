@@ -515,14 +515,14 @@ impl Running {
         }
         {
             let env = ClientEnv { registry: &self.registry, client: &self.client, pvs: &self.pvs };
-            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &events, time);
-            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &view_model_events, time);
+            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &events, cs_plugin::SoundFrom::Model, time);
+            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &view_model_events, cs_plugin::SoundFrom::ViewModel, time);
         }
         // Temp entities after the studio events, so this frame's muzzle flashes are drawn.
         let tents = effects::tent_draws(&self.effects, &self.registry, &mut self.studio, self.client.level(), &times);
         {
             let env = ClientEnv { registry: &self.registry, client: &self.client, pvs: &self.pvs };
-            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &tents.events, time);
+            effects::studio_events(&mut self.effects, &env, self.audio.as_mut(), &tents.events, cs_plugin::SoundFrom::Model, time);
         }
         brushes.extend(tents.brushes);
         pending_sprites.extend(tents.sprites);

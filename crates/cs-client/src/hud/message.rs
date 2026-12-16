@@ -23,7 +23,7 @@ enum Font {
 /// entry is read as it is at each draw, so an engine slot (`__NETMESSAGE__1..4`) that a newer
 /// `TE_TEXTMESSAGE` rewrote shows the newer message in the older one's place. A director's or a
 /// missing name's message is the slot's own.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 enum Source {
     Title(String),
     Own(TextMessage),
@@ -122,16 +122,35 @@ impl Messages {
         self.game_title = None;
     }
 
-    /// Every slot is taken: the message is dropped, as in the original. Said in the log (once
-    /// per 10 s at most) with what holds the slots.
-    fn full(&mut self, now: f32) -> bool {
-        let full = self.slots.iter().all(Option::is_some);
-        if full && (now - self.full_said).abs() >= 10.0 {
+    /// A slot for a new message: the first free one. With every slot taken, where the original
+    /// drops the message, the oldest slot of a message that holds others, which show its text
+    /// as it does (not in the original: a server resending a message held for minutes on one
+    /// channel fills every slot with it, and nothing else would show until they ran out).
+    /// `None` when each slot holds a message of its own, said in the log (once per 10 s at most)
+    /// with what holds them.
+    fn free_slot(&mut self, now: f32) -> Option<usize> {
+        if let Some(free) = self.slots.iter().position(Option::is_none) {
+            return Some(free);
+        }
+        let same = |a: &Slot, b: &Slot| a.source == b.source && a.args == b.args;
+        let oldest_copy = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(k, s)| s.as_ref().map(|s| (k, s)))
+            .filter(|(_, s)| self.slots.iter().flatten().filter(|o| same(o, s)).count() > 1)
+            .min_by(|a, b| a.1.start.total_cmp(&b.1.start))
+            .map(|(k, _)| k);
+        if let Some(k) = oldest_copy {
+            self.slots[k] = None;
+            return Some(k);
+        }
+        if (now - self.full_said).abs() >= 10.0 {
             let held: Vec<String> = self.slots.iter().flatten().map(|s| format!("{:.2}..{:.2} {:?}", s.start, end(s), s.msg.message.chars().take(24).collect::<String>())).collect();
             log::warn!("HUD message dropped at {now:.2}: every slot taken: {}", held.join(" | "));
             self.full_said = now;
         }
-        full
+        None
     }
 
     /// `HudText`, `HudTextPro`, `HudTextArgs`, `GameTitle`; `false` for other messages.
@@ -163,7 +182,7 @@ impl Messages {
     /// `CHudMessage::MessageAdd` into the first free slot. A name missing from titles.txt is
     /// shown as a plain scan-out message (the HLSDK `g_pCustomMessage`).
     fn add(&mut self, name: &str, hint: bool, font: Font, args: &[String], now: f32, eng: &mut dyn HudEngine) {
-        if self.full(now) {
+        if self.free_slot(now).is_none() {
             return;
         }
         let key = name.strip_prefix('#').unwrap_or(name);
@@ -222,15 +241,13 @@ impl Messages {
         true
     }
 
-    /// The shared tail of `MessageAdd`: the first free slot, whatever the other slots show.
-    /// The original keeps no one-per-text or one-per-position rule (the HLSDK's): a plugin that
-    /// resends a message many times a second piles up slots of it, which overlap, each timed
-    /// from its own start, so it shows steadily however often another message comes between.
+    /// The shared tail of `MessageAdd`: a free slot ([`Messages::free_slot`]), whatever the
+    /// other slots show. The original keeps no one-per-text or one-per-position rule (the
+    /// HLSDK's): a plugin that resends a message many times a second piles up slots of it, which
+    /// overlap, each timed from its own start, so it shows steadily however often another
+    /// message comes between.
     fn insert(&mut self, source: Source, font: Font, args: &[String], hint: bool, now: f32, eng: &mut dyn HudEngine) {
-        if self.full(now) {
-            return;
-        }
-        let Some(free) = self.slots.iter().position(Option::is_none) else { return };
+        let Some(free) = self.free_slot(now) else { return };
         let mut slot = Slot { source, args: args.to_vec(), start: now, font, hint, msg: TextMessage::default(), text: None };
         if !self.refresh(&mut slot, eng) {
             return;
@@ -426,5 +443,25 @@ mod tests {
             [("Spectators: 2".to_owned(), 1.0), ("\t\n\n".to_owned(), 1.1), ("Spectators: 2".to_owned(), 1.2)],
             "the first slot stays, timed from its own start, showing the channel's newest text"
         );
+    }
+
+    #[test]
+    fn a_message_resent_with_a_long_hold_leaves_room_for_the_others() {
+        let mut eng = super::super::tests::Engine::new();
+        let set = |eng: &mut super::super::tests::Engine, name: &str, text: &str, hold: f32| {
+            eng.titles.insert(name.to_owned(), TextMessage { message: text.to_owned(), x: 0.02, y: 0.2, holdtime: hold, ..TextMessage::default() });
+        };
+        let mut m = Messages::default();
+        set(&mut eng, "__NETMESSAGE__1", "No admins online", 255.0);
+        for k in 0..SLOTS + 4 {
+            m.add("__NETMESSAGE__1", false, Font::Legacy, &[], 1.0 + k as f32, &mut eng);
+        }
+        set(&mut eng, "__NETMESSAGE__2", "Spectators: 2", 1.0);
+        m.add("__NETMESSAGE__2", false, Font::Legacy, &[], 30.0, &mut eng);
+        let mut slots = m.slots.clone();
+        let texts: Vec<String> = slots.iter_mut().flatten().filter_map(|s| m.refresh(s, &mut eng).then(|| s.text.clone().unwrap_or_default())).collect();
+        assert!(texts.iter().any(|t| t == "Spectators: 2"), "the other channel shows: {texts:?}");
+        assert!(texts.iter().any(|t| t == "No admins online"), "and the resent one still does");
+        assert_eq!(texts.len(), SLOTS);
     }
 }

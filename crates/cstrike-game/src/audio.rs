@@ -436,8 +436,9 @@ impl Audio {
         }
     }
 
-    /// `pfnPlaySoundByNameAtLocation` (studio event 5004): also on the view entity, channel 0.
-    pub fn sound_at_location(&mut self, name: &str, volume: f32, origin: [f32; 3]) {
+    /// `pfnPlaySoundByNameAtLocation` (studio event 5004): also on the view entity, channel 0;
+    /// `from` the view model's or another model's event.
+    pub fn sound_at_location(&mut self, name: &str, volume: f32, origin: [f32; 3], from: SoundFrom) {
         if let Some(sfx) = self.sound.lookup(name) {
             let ent = self.sound.view_entity();
             let cue = SoundCue {
@@ -449,7 +450,7 @@ impl Audio {
                 attenuation: 1.0,
                 pitch: 100,
                 flags: 0,
-                from: SoundFrom::Model,
+                from,
             };
             if self.taken(&cue) {
                 return;

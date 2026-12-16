@@ -12,7 +12,9 @@ pub enum SoundFrom {
     Client,
     /// The local player's predicted movement (`PM_PlaySound`: steps, jumps, landings).
     Movement,
-    /// A model's sound event (studio event 5004, the view model's mostly).
+    /// The view model's sound event (studio event 5004 on the view model).
+    ViewModel,
+    /// Another model's sound event (studio event 5004).
     Model,
     /// The HUD (`pfnPlaySoundByName`), on the view entity.
     Hud,

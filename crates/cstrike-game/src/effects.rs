@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use cs_client::models::{FrameTimes, ModelDraw, ShadowRequest, StudioEvent, StudioRenderer};
 use cs_client::particleman::ParticleEnv;
+use cs_plugin::SoundFrom;
 use gs_client::level::Level;
 use gs_client::{ClEntity, Client, LinkKind};
 use gs_effects::{BeamEntity, Effects, EntityInfo, Env, Geometry, ModelId, ModelInfo, ModelKind, Tent, Trace};
@@ -445,8 +446,9 @@ fn player_flashlight(effects: &mut Effects, env: &ClientEnv, view_angles: [f32; 
     effects.flashlight = Some(slot);
 }
 
-/// Runs `HUD_StudioEvent`s and EF_MUZZLEFLASH lights from the studio renderer.
-pub fn studio_events(effects: &mut Effects, env: &ClientEnv, mut audio: Option<&mut Audio>, events: &[StudioEvent], time: f64) {
+/// Runs `HUD_StudioEvent`s and EF_MUZZLEFLASH lights from the studio renderer; `from` the view
+/// model's ([`SoundFrom::ViewModel`]) or another model's ([`SoundFrom::Model`]).
+pub fn studio_events(effects: &mut Effects, env: &ClientEnv, mut audio: Option<&mut Audio>, events: &[StudioEvent], from: SoundFrom, time: f64) {
     for ev in events {
         match ev {
             StudioEvent::MuzzleLight { origin } => {
@@ -462,7 +464,7 @@ pub fn studio_events(effects: &mut Effects, env: &ClientEnv, mut audio: Option<&
             // pfnPlaySoundByNameAtLocation(options, 1.0, attachment[0]).
             StudioEvent::Sound { name, origin } => {
                 if let Some(audio) = audio.as_deref_mut() {
-                    audio.sound_at_location(name, 1.0, *origin);
+                    audio.sound_at_location(name, 1.0, *origin, from);
                 }
             }
         }
