@@ -288,6 +288,35 @@ fn fast_switch_selects_a_lone_weapon_at_once() {
 }
 
 #[test]
+fn fast_switch_goes_through_the_grenades_at_once() {
+    let mut eng = Engine::new();
+    eng.cvars.insert("hud_fastswitch".into(), "1".into());
+    eng.cvars.insert("hud_fastswitch_cycle".into(), "1".into());
+    let mut hud = hud(&mut eng);
+    hud.msg("WeaponList", &weapon_list("weapon_ak47", 2, 90, 0, 1, 28), &mut eng);
+    hud.msg("WeaponList", &weapon_list("weapon_hegrenade", 12, 1, 3, 1, 4), &mut eng);
+    hud.msg("WeaponList", &weapon_list("weapon_flashbang", 11, 2, 3, 2, 25), &mut eng);
+    hud.msg("WeaponList", &weapon_list("weapon_smokegrenade", 13, 1, 3, 3, 9), &mut eng);
+    let bits = i32::MIN | (1 << 28) | (1 << 4) | (1 << 25) | (1 << 9);
+    hud.update_client_data(ClientState { weapon_bits: bits, ..ClientState::default() }, 90.0, &eng);
+    hud.msg("CurWeapon", &[1, 28, 30], &mut eng);
+    let slot4 = gs_common::token::tokenize("slot4");
+    // From the rifle: the first grenade, at once, no list to confirm.
+    hud.command(&slot4, &mut eng);
+    assert_eq!(eng.server, ["weapon_hegrenade"]);
+    assert_eq!(hud.confirm_selection(false, &mut eng), SelectionOutcome { weaponselect: Some(4), release_attack: false });
+    // Pressed again before the server says the grenade is held: the next one.
+    hud.command(&slot4, &mut eng);
+    hud.msg("CurWeapon", &[1, 25, 255], &mut eng);
+    hud.command(&slot4, &mut eng);
+    hud.msg("CurWeapon", &[1, 9, 255], &mut eng);
+    // Past the last, round to the first.
+    hud.command(&slot4, &mut eng);
+    assert_eq!(eng.server, ["weapon_hegrenade", "weapon_flashbang", "weapon_smokegrenade", "weapon_hegrenade"]);
+    assert!(!hud.confirm_selection(true, &mut eng).release_attack, "no list was opened");
+}
+
+#[test]
 fn text_menus_take_slot_keys_first() {
     let mut eng = Engine::new();
     let mut hud = hud(&mut eng);

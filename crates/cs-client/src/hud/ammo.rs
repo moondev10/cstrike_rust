@@ -113,6 +113,9 @@ pub(super) struct Ammo {
     shots_last_check: i32,
     /// A weapon chosen this frame (`g_weaponselect`) by fast switch.
     pending_select: Option<i32>,
+    /// The weapon fast switch last asked the server for, until the server says which is held:
+    /// the slot's next one is taken after it.
+    fast_asked: Option<usize>,
     /// `HistoryResource`: pickups, the next slot, and `iHistoryGap`.
     history: [Option<HistoryItem>; HISTORY],
     history_slot: usize,
@@ -170,6 +173,7 @@ impl Ammo {
         *hide_flags &= hide::CROSSHAIR;
         self.selection = Selection::Closed;
         self.current = None;
+        self.fast_asked = None;
     }
 
     /// Rebuilds the owned-weapon slots when `m_iWeaponBits` changes.
@@ -321,6 +325,7 @@ impl Ammo {
         w.clip = clip;
         if state != 0 {
             self.current = usize::try_from(id).ok();
+            self.fast_asked = None;
             self.observer_crosshair = false;
             self.fade = 200.0;
         }
@@ -442,6 +447,24 @@ impl Ammo {
             return;
         }
         let fast = eng.cvar("hud_fastswitch") != 0.0;
+        // Not in the original, which takes at once only a slot's lone weapon and opens the list
+        // over several (the grenades), to be confirmed with the attack: with fast switch and
+        // `hud_fastswitch_cycle` (the port's) the slot's weapon after the one held in it (or
+        // just asked for), else its first, is taken at once, as CS:GO and CS2 go through a slot.
+        if fast && eng.cvar("hud_fastswitch_cycle") != 0.0 {
+            eng.play_sound("common/wpn_hudon.wav", 1.0);
+            let held = self.fast_asked.or(self.current).and_then(|id| self.weapon(id)).filter(|w| w.slot == slot).map(|w| w.slot_pos);
+            let pick = held.and_then(|pos| self.next_active_pos(slot, pos)).or_else(|| self.first_pos(slot));
+            match pick.and_then(|id| self.weapon(id).map(|w| (id, w.name.clone()))) {
+                Some((id, name)) => {
+                    eng.server_cmd(&name);
+                    self.pending_select = Some(id as i32);
+                    self.fast_asked = Some(id);
+                }
+                None => self.selection = Selection::Closed,
+            }
+            return;
+        }
         let open_slot = match self.selection {
             Selection::Weapon(id) => self.weapon(id).map(|w| w.slot),
             _ => None,

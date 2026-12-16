@@ -102,6 +102,10 @@ pub fn new_console() -> Console {
     // of it instead of letterboxed (as `-stretchaspect` does), switched in the game's settings;
     // archived, out of the servers' reach.
     console.register_cvar("vid_stretch", "0", flags::ARCHIVE | flags::HIDDEN | flags::PRIVILEGED);
+    // Not in the original: with `hud_fastswitch` a slot key takes the slot's next weapon at once,
+    // the grenades in turn too, where the original opens the list over a slot of several
+    // (cs_client's `select_slot`); on, archived, hidden from the servers and out of their reach.
+    console.register_cvar("hud_fastswitch_cycle", "1", flags::ARCHIVE | flags::HIDDEN | flags::PRIVILEGED);
     let parm = crate::cmdline::check_parm;
     // The engine's startup writes (cvars-engine.md, "Startup writes"): Sys_InitGame/Host_Init
     // (`-dev`, `-console`/`-toconsole`), SV_Init (`sv_lan` on a non-dedicated engine), CL_Init
