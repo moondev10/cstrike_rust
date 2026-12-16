@@ -4,6 +4,7 @@
 
 mod ammo;
 mod chat;
+mod clear;
 mod cmdmenu;
 mod health;
 mod message;
@@ -144,11 +145,11 @@ pub trait HudEngine {
     ///
     /// [`replaces`]: HudEngine::replaces
     fn draw_extensions(&mut self, _hud: &Hud, _layer: HudLayer) {}
-    /// Where the status bar's text block (`x y w h`, pixels) is drawn: moved clear of what the
-    /// engine draws in place of the original's elements (where it was, by default). The
-    /// server's message text stays where the server puts it.
-    fn place_text(&self, block: [i32; 4]) -> [i32; 2] {
-        [block[0], block[1]]
+    /// The boxes (`x y w h`, pixels) of what the engine draws in place of the original's
+    /// elements, which the original's text (the server's messages, the status bar) keeps clear
+    /// of ([`clear`]); none by default.
+    fn text_boxes(&self) -> Vec<[i32; 4]> {
+        Vec::new()
     }
     /// The engine draws its own `element` in place of the original's, which is skipped.
     fn replaces(&self, _element: HudElement) -> bool {

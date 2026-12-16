@@ -8,7 +8,7 @@ use gs_draw::FontId;
 use gs_draw::titles::TextMessage;
 
 use super::chat::construct;
-use super::{Hud, HudEngine, MsgReader};
+use super::{Hud, HudEngine, MsgReader, clear};
 
 const SLOTS: usize = 16;
 
@@ -41,6 +41,9 @@ struct Slot {
     /// Its message and text as last read ([`Messages::refresh`]).
     msg: TextMessage,
     text: Option<String>,
+    /// Where it was last laid out clear of the engine's HUD ([`clear::lay_out`]): kept there
+    /// while it lasts.
+    placed: Option<clear::Placed>,
 }
 
 #[derive(Default)]
@@ -248,7 +251,7 @@ impl Messages {
     /// message comes between.
     fn insert(&mut self, source: Source, font: Font, args: &[String], hint: bool, now: f32, eng: &mut dyn HudEngine) {
         let Some(free) = self.free_slot(now) else { return };
-        let mut slot = Slot { source, args: args.to_vec(), start: now, font, hint, msg: TextMessage::default(), text: None };
+        let mut slot = Slot { source, args: args.to_vec(), start: now, font, hint, msg: TextMessage::default(), text: None, placed: None };
         if !self.refresh(&mut slot, eng) {
             return;
         }
@@ -285,6 +288,10 @@ impl Messages {
             }
         }
         let hints_replaced = eng.replaces(super::HudElement::Hints);
+        // The slots shown, each with its font, block and where it was laid out.
+        let mut shown: Vec<(usize, FontId)> = Vec::new();
+        let mut blocks: Vec<[i32; 4]> = Vec::new();
+        let mut kept: Vec<Option<clear::Placed>> = Vec::new();
         for k in 0..SLOTS {
             let Some(mut s) = self.slots[k].take() else { continue };
             if !self.refresh(&mut s, eng) || now > end(&s) {
@@ -297,9 +304,24 @@ impl Messages {
                     Font::Legacy => font_or_credits(eng, "Legacy_CreditsFont"),
                     Font::Credits => eng.screen().font("CreditsFont"),
                 };
-                draw_scan(&s.msg, text, now - s.start, font, hud, eng);
+                blocks.push(block(&s.msg, text, font, eng));
+                kept.push(s.placed);
+                shown.push((k, font));
             }
             self.slots[k] = Some(s);
+        }
+        // Where the server put them; those crossing what the engine draws in place of the
+        // original's elements moved clear of it and of each other, and kept there.
+        let screen = eng.screen();
+        let size = (screen.width as i32, screen.height as i32);
+        let moves = clear::lay_out(&blocks, &kept, &eng.text_boxes(), size);
+        for ((&(k, font), shift), placed) in shown.iter().zip(moves).zip(blocks) {
+            if let Some(s) = &mut self.slots[k] {
+                s.placed = Some((placed, shift));
+                if let Some(text) = &s.text {
+                    draw_scan(&s.msg, text, now - s.start, font, shift, hud, eng);
+                }
+            }
         }
         self.last_time = now;
     }
@@ -334,10 +356,23 @@ fn font_or_credits(eng: &mut dyn HudEngine, name: &str) -> FontId {
     if screen.font_tall(font) > 0 { font } else { screen.font("CreditsFont") }
 }
 
+/// The block (`x y w h`) `text` of message `m` takes in `font`, its lines placed per the entry's
+/// x/y as [`draw_scan`] places them.
+fn block(m: &TextMessage, text: &str, font: FontId, eng: &mut dyn HudEngine) -> [i32; 4] {
+    let screen = eng.screen();
+    let (sw, sh) = (screen.width as i32, screen.height as i32);
+    let tall = screen.font_tall(font);
+    let widths: Vec<i32> = text.split('\n').map(|l| l.chars().map(|c| screen.char_width(font, c)).sum()).collect();
+    let total_width = widths.iter().copied().max().unwrap_or(0);
+    let height = widths.len() as i32 * tall;
+    let left = widths.iter().map(|&w| x_position(m.x, w, total_width, sw)).min().unwrap_or(0);
+    [left, y_position(m.y, height, sh), total_width, height]
+}
+
 /// `MessageDrawScan` + `MessageScanStart` / `MessageScanNextChar`: lines positioned per the
-/// entry's x/y, where the server put them, each character coloured by the effect and drawn
-/// additively.
-fn draw_scan(m: &TextMessage, text: &str, time: f32, font: FontId, hud: &Hud, eng: &mut dyn HudEngine) {
+/// entry's x/y, where the server put them (moved by `shift` clear of the engine's HUD, [`clear`]),
+/// each character coloured by the effect and drawn additively.
+fn draw_scan(m: &TextMessage, text: &str, time: f32, font: FontId, shift: [i32; 2], hud: &Hud, eng: &mut dyn HudEngine) {
     let screen = eng.screen();
     let (sw, sh) = (screen.width as i32, screen.height as i32);
     let tall = screen.font_tall(font);
@@ -345,7 +380,7 @@ fn draw_scan(m: &TextMessage, text: &str, time: f32, font: FontId, hud: &Hud, en
     let widths: Vec<i32> = lines.iter().map(|l| l.chars().map(|c| screen.char_width(font, c)).sum()).collect();
     let total_width = widths.iter().copied().max().unwrap_or(0);
     let length = text.chars().count() as f32;
-    let mut y = y_position(m.y, lines.len() as i32 * tall, sh);
+    let mut y = y_position(m.y, lines.len() as i32 * tall, sh) + shift[1];
     // MessageScanStart.
     let (fade_time, fade_blend, flicker) = match m.effect {
         0 | 1 => {
@@ -369,7 +404,7 @@ fn draw_scan(m: &TextMessage, text: &str, time: f32, font: FontId, hud: &Hud, en
     let fx = [m.color2[0], m.color2[1], m.color2[2]].map(i32::from);
     let mut char_time = 0.0;
     for (line, width) in lines.iter().zip(&widths) {
-        let mut x = x_position(m.x, *width, total_width, sw);
+        let mut x = x_position(m.x, *width, total_width, sw) + shift[0];
         for ch in line.chars() {
             let next = x + screen.char_width(font, ch);
             // MessageScanNextChar.

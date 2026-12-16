@@ -210,11 +210,8 @@ impl HudEngine for HudHost<'_> {
         self.plugins = Some(link);
     }
 
-    fn place_text(&self, block: [i32; 4]) -> [i32; 2] {
-        match &self.plugins {
-            Some(link) => link.plugins.place_text(block, self.screen.height as i32),
-            None => [block[0], block[1]],
-        }
+    fn text_boxes(&self) -> Vec<[i32; 4]> {
+        self.plugins.as_ref().map(|link| link.plugins.hud_boxes()).unwrap_or_default()
     }
 
     fn replaces(&self, element: cs_client::hud::HudElement) -> bool {

@@ -443,7 +443,8 @@ pub trait Plugin {
     fn draw_hud(&mut self, _renderer: &mut Renderer, _screen: &mut Screen, _layer: HudLayer) {}
 
     /// The boxes (`x y w h`, screen pixels) of the HUD elements it draws in place of the
-    /// original's that the original's status bar keeps clear of ([`HudEngine::place_text`]).
+    /// original's that the original's text (the server's messages, the status bar) keeps clear
+    /// of ([`HudEngine::text_boxes`]).
     fn hud_boxes(&self) -> Vec<[i32; 4]> {
         Vec::new()
     }
@@ -764,11 +765,9 @@ impl Plugins {
         }
     }
 
-    /// Where the original's status bar text block (`x y w h`) goes on a `screen_h`-high screen:
-    /// clear of the plugins' HUD boxes ([`Plugin::hud_boxes`]), as [`clear_of`] moves it.
-    pub fn place_text(&self, block: [i32; 4], screen_h: i32) -> [i32; 2] {
-        let boxes: Vec<[i32; 4]> = self.0.iter().flat_map(|p| p.hud_boxes()).collect();
-        [block[0], clear_of(block, &boxes, screen_h)]
+    /// The plugins' HUD boxes ([`Plugin::hud_boxes`]), which the original's text keeps clear of.
+    pub fn hud_boxes(&self) -> Vec<[i32; 4]> {
+        self.0.iter().flat_map(|p| p.hud_boxes()).collect()
     }
 
     /// The first plugin showing a game menu, with the plugins' panels: whether one does.
@@ -960,46 +959,5 @@ impl Plugins {
     /// Every plugin's sounds for a device at `rate`.
     pub fn sounds(&mut self, rate: u32) -> Vec<PluginAudio> {
         self.0.iter_mut().filter_map(|p| p.sounds(rate)).collect()
-    }
-}
-
-/// `block`'s top (`x y w h`): where it was, else the nearest just above or below one of `boxes`
-/// under or over it where it crosses none of them and stays on a `screen_h`-high screen; where it
-/// was when there is no such place.
-fn clear_of(block: [i32; 4], boxes: &[[i32; 4]], screen_h: i32) -> i32 {
-    let [x, top, w, h] = block;
-    let column: Vec<&[i32; 4]> = boxes
-        .iter()
-        .filter(|b| x < b[0] + b[2] && b[0] < x + w)
-        .collect();
-    let free = |y: i32| {
-        y >= 0 && y + h <= screen_h && !column.iter().any(|b| y < b[1] + b[3] && b[1] < y + h)
-    };
-    std::iter::once(top)
-        .chain(column.iter().flat_map(|b| [b[1] - h, b[1] + b[3]]))
-        .filter(|&y| free(y))
-        .min_by_key(|&y| (y - top).abs())
-        .unwrap_or(top)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clear_of;
-
-    #[test]
-    fn message_text_moves_to_the_nearer_side_of_what_it_crosses() {
-        // A radar at the top left: lines across its lower part go under it, on the screen.
-        let radar = [0, 0, 300, 300];
-        assert_eq!(clear_of([20, 220, 200, 100], &[radar], 1080), 300);
-        // A bar at the bottom: lines over its top go above it.
-        let bar = [600, 1000, 700, 80];
-        assert_eq!(clear_of([700, 980, 300, 40], &[bar], 1080), 960);
-        // Clear of both when the first move lands on another.
-        assert_eq!(
-            clear_of([20, 220, 200, 100], &[radar, [0, 300, 300, 50]], 1080),
-            350
-        );
-        // Untouched where it crosses nothing.
-        assert_eq!(clear_of([400, 220, 200, 100], &[radar, bar], 1080), 220);
     }
 }
